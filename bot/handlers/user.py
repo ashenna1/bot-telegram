@@ -149,7 +149,7 @@ async def cmd_help(message: Message):
 
 @router.message(Command("ping"))
 async def cmd_ping(message: Message):
-    await message.answer(f"🏓 پونگ! ربات {BOT_NAME} فعاله ✅")
+    await message.answer(f"🏓 پونگ! ربات {escape_html(BOT_NAME)} فعاله ✅")
 
 # ---- Captcha callback ----
 @router.callback_query(F.data.startswith("captcha:"))
@@ -367,12 +367,11 @@ async def do_download(trigger_msg: Message, bot: Bot, url: str, platform: str, q
 
     chat_id = trigger_msg.chat.id
 
-    max_upload = int(await get_setting("max_upload_mb", "2000") or 2000)
-    from bot.config import USE_LOCAL_API
-    effective_limit_mb = max_upload if USE_LOCAL_API else 50
-
     tmp_info = None
     try:
+        max_upload = int(await get_setting("max_upload_mb", "2000") or 2000)
+        from bot.config import USE_LOCAL_API
+        effective_limit_mb = max_upload if USE_LOCAL_API else 50
         max_height = max_h or int(await get_setting("max_video_height", "1080") or 1080)
         result = await download_media(url, platform, max_height=max_height, audio_only=audio_only, meta_probe=meta_probe)
         tmp_info = result
@@ -510,6 +509,8 @@ async def do_download(trigger_msg: Message, bot: Bot, url: str, platform: str, q
         if quality_token:
             try:
                 await delete_pending(quality_token)
+            except Exception:
+                log.exception("pending cleanup failed")
             finally:
                 _pending_cache.pop(quality_token, None)
         if tmp_info and tmp_info.get("tmp_dir"):

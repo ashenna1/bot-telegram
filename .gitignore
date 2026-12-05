@@ -2,6 +2,7 @@
 .env
 *.env
 cookies.txt
+cookies/
 *.cookies
 
 # Data & runtime (but keep bot fun data)
