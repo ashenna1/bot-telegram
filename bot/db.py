@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS users (
     downloads   INTEGER DEFAULT 0,
     is_verified INTEGER DEFAULT 0,
     verified_at INTEGER,
-    warnings    INTEGER DEFAULT 0
+    warnings    INTEGER DEFAULT 0,
+    ban_until   INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -124,6 +125,8 @@ async def init_db():
             await db.execute("ALTER TABLE users ADD COLUMN verified_at INTEGER")
         if "warnings" not in cols:
             await db.execute("ALTER TABLE users ADD COLUMN warnings INTEGER DEFAULT 0")
+        if "ban_until" not in cols:
+            await db.execute("ALTER TABLE users ADD COLUMN ban_until INTEGER")
         await db.commit()
         from bot.config import DEFAULT_SETTINGS
         for k, v in DEFAULT_SETTINGS.items():
@@ -174,10 +177,22 @@ async def set_verified(user_id: int, verified: bool = True):
         await db.execute("UPDATE users SET is_verified=?, verified_at=? WHERE user_id=?", (1 if verified else 0, int(time.time()) if verified else None, user_id))
         await db.commit()
 
-async def ban_user(user_id: int, ban: bool = True):
+async def ban_user(user_id: int, ban: bool = True, until: int | None = None):
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        await db.execute("UPDATE users SET is_banned=? WHERE user_id=?", (1 if ban else 0, user_id))
+        await db.execute("UPDATE users SET is_banned=?, ban_until=? WHERE user_id=?",
+                         (1 if ban else 0, until if ban else None, user_id))
         await db.commit()
+
+async def clear_expired_bans(user_id: int | None = None) -> int:
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        query = "UPDATE users SET is_banned=0, ban_until=NULL, warnings=0 WHERE is_banned=1 AND ban_until IS NOT NULL AND ban_until<=?"
+        args = [int(time.time())]
+        if user_id is not None:
+            query += " AND user_id=?"
+            args.append(user_id)
+        cur = await db.execute(query, args)
+        await db.commit()
+        return cur.rowcount
 
 async def add_warning(user_id: int) -> int:
     async with aiosqlite.connect(DATABASE_PATH) as db:

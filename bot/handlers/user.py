@@ -20,7 +20,7 @@ from bot.db import (
     get_setting, upsert_user, get_user, check_rate_limit, log_download,
     set_captcha, get_captcha, clear_captcha, inc_captcha_attempt, set_verified,
     save_pending, get_pending, delete_pending, queue_auto_delete,
-    check_flood_per_min, add_warning, save_video_cover, get_video_cover, delete_video_cover
+    check_flood_per_min, add_warning, clear_expired_bans, save_video_cover, get_video_cover, delete_video_cover
 )
 from bot.utils.links import find_first_supported_url, platform_emoji, platform_name_fa, is_audio_only_platform
 from bot.utils.helpers import build_caption, truncate_caption, escape_html, fmt_size, fmt_duration, truncate, random_compliment, fun_greeting
@@ -36,6 +36,14 @@ router = Router()
 _pending_cache: dict[str, dict] = {}
 
 # ---- Helpers ----
+async def ban_state(user_id: int) -> tuple[bool, int]:
+    await clear_expired_bans(user_id)
+    row = await get_user(user_id)
+    if not row or not row[6]:
+        return False, 0
+    until = row[11] if len(row) > 11 else None
+    return True, max(0, until - int(time.time())) if until is not None else 0
+
 async def try_set_reaction(bot: Bot, chat_id: int, message_id: int):
     for emoji in ("🙄", "🤔"):
         try:
@@ -217,8 +225,7 @@ async def cb_cover(callback: CallbackQuery, bot: Bot):
         await callback.answer("⚠️ اطلاعات کاور پیدا نشد؛ دوباره لینک رو بفرست.", show_alert=True)
         return
     user_id = callback.from_user.id
-    row = await get_user(user_id)
-    if row and len(row) > 6 and row[6] == 1:
+    if (await ban_state(user_id))[0]:
         await callback.answer("🚫 دسترسی شما مسدود است.", show_alert=True)
         return
     if await get_setting("maintenance_mode", "0") == "1" and user_id not in ADMIN_IDS:
@@ -491,8 +498,7 @@ async def handle_link(message: Message, bot: Bot):
     if await get_setting("maintenance_mode","0")=="1" and user_id not in ADMIN_IDS:
         await message.answer(await get_setting("maintenance_text",""))
         return
-    row = await get_user(user_id)
-    if row and len(row) > 6 and row[6]==1:
+    if (await ban_state(user_id))[0]:
         await message.answer("🚫 شما مسدود شدید 😢 — به ادمین پیام بده.")
         return
     await upsert_user(user_id, message.from_user.username, message.from_user.full_name)
@@ -504,12 +510,12 @@ async def handle_link(message: Message, bot: Bot):
                 ban_min = int(await get_setting("antispam_ban_minutes","10") or 10)
                 await message.answer(f"🚫 به دلیل اسپم، {ban_min} دقیقه محدود شدی. آروم‌تر لینک بفرست 😅")
                 from bot.db import ban_user as _ban
-                await _ban(user_id, True)
+                await _ban(user_id, True, until=int(time.time()) + ban_min * 60)
                 async def _unban():
                     await asyncio.sleep(ban_min*60)
-                    await _ban(user_id, False)
-                    try: await bot.send_message(chat_id=user_id, text="✅ محدودیتت برداشته شد! دوباره می‌تونی دانلود کنی 🎉")
-                    except: pass
+                    if await clear_expired_bans(user_id):
+                        try: await bot.send_message(chat_id=user_id, text="✅ محدودیتت برداشته شد! دوباره می‌تونی دانلود کنی 🎉")
+                        except: pass
                 asyncio.create_task(_unban())
                 try:
                     from bot.utils.logger import log_ban

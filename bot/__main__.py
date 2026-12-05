@@ -13,7 +13,7 @@ from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 
 from bot.config import BOT_TOKEN, LOG_LEVEL, TMP_DIR, COOKIES_DIR, DATABASE_PATH
-from bot.db import init_db, get_due_deletes, remove_delete_entry, cleanup_pending
+from bot.db import init_db, get_due_deletes, remove_delete_entry, cleanup_pending, clear_expired_bans
 from bot.utils.downloader import periodic_cleanup
 
 logging.basicConfig(
@@ -54,6 +54,14 @@ async def pending_cleanup_worker():
             await cleanup_pending()
         except: pass
         await asyncio.sleep(3600)
+
+async def ban_sweep_worker():
+    while True:
+        try:
+            await clear_expired_bans()
+        except Exception:
+            log.exception("ban sweep failed")
+        await asyncio.sleep(300)
 
 async def daily_report_worker(bot: Bot):
     """Send daily report at configured time"""
@@ -136,6 +144,7 @@ async def main():
     asyncio.create_task(periodic_cleanup())
     asyncio.create_task(auto_delete_worker(bot))
     asyncio.create_task(pending_cleanup_worker())
+    asyncio.create_task(ban_sweep_worker())
     asyncio.create_task(daily_report_worker(bot))
 
     log.info("Starting polling...")
