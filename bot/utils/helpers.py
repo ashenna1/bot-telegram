@@ -54,17 +54,47 @@ def build_caption(meta: dict, template: str, bot_username: str) -> str:
     like_count = fmt_views(meta.get("like_count"))
     duration = fmt_duration(meta.get("duration"))
     data = {
-        "title": title[:300],
-        "uploader": uploader,
-        "view_count": view_count,
-        "like_count": like_count,
-        "duration": duration,
-        "bot_username": bot_username or "MediODL",
+        "title": escape_html(title[:300]),
+        "uploader": escape_html(uploader),
+        "view_count": escape_html(view_count),
+        "like_count": escape_html(like_count),
+        "duration": escape_html(duration),
+        "bot_username": escape_html(bot_username or "MediODL"),
     }
     try:
         return template.format(**data)
-    except Exception:
-        return f"🎬 {title}\n👁️ {view_count} بازدید | 👍 {like_count}\n⏱️ {duration}\n📺 {uploader}"
+    except (KeyError, IndexError, ValueError):
+        return f"🎬 {data['title']}\n👁️ {data['view_count']} بازدید | 👍 {data['like_count']}\n⏱️ {data['duration']}\n📺 {data['uploader']}"
+
+def truncate_caption(text: str, limit: int = 1024) -> str:
+    """Keep markup/entities intact and close open tags within the raw length limit."""
+    tokens = re.findall(r"<[^>]*>|&(?:#[0-9]+|#x[0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]+);|[<&]|[^<&]+", text)
+    out, stack, size = [], [], 0
+    for token in tokens:
+        is_tag = token.startswith("<") and token.endswith(">")
+        if token in ("<", "&"):
+            # Incomplete markup or entity is not safe HTML.
+            break
+        match = re.match(r"<(/?)([a-zA-Z][\w-]*)(?:\s[^>]*)?>$", token) if is_tag else None
+        closing = bool(match and match.group(1))
+        name = match.group(2).lower() if match else None
+        next_stack = stack.copy()
+        if match and not closing:
+            next_stack.append(name)
+        elif closing:
+            if not next_stack or next_stack[-1] != name:
+                break
+            next_stack.pop()
+        reserve = sum(len(t) + 3 for t in next_stack)
+        remaining = limit - size - reserve
+        if len(token) > remaining:
+            if not is_tag and not token.startswith("&") and remaining > 0:
+                out.append(token[:remaining])
+            break
+        out.append(token)
+        size += len(token)
+        stack = next_stack
+    return ("".join(out).rstrip() + "".join(f"</{tag}>" for tag in reversed(stack))).rstrip()
 
 def progress_bar(percent: float, width=12) -> str:
     filled = int(percent / 100 * width)

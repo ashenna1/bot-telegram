@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Dict, Any
 import logging
 import re
+import html
 from urllib.parse import urlsplit
 import aiohttp
 
@@ -125,7 +126,7 @@ def _friendly_probe_error(platform: str, msg: str) -> str:
             "• روی سرور: <code>mediodl update</code> بزن\n"
             "• کوکی یوتیوب را دوباره با فرمت Netscape (Get cookies.txt LOCALLY) آپلود کن\n"
             "• اگر کوکی از مرورگر فارسی گرفتی، مطمئن شو فایل utf-8 باشد\n"
-            f"جزئیات: {msg[:300]}"
+            f"جزئیات: {html.escape(msg[:300])}"
         )
     if "private" in low or "login" in low or "sign in" in low:
         return "🔒 این محتوا خصوصی است یا نیاز به ورود دارد. کوکی یوتیوب را در پنل ادمین بروزرسانی کن."
@@ -139,11 +140,11 @@ def _friendly_probe_error(platform: str, msg: str) -> str:
             "• معمولاً به خاطر تغییر Player یوتیوب یا نبود PO Token است.\n"
             "• روی سرور: <code>mediodl update</code> بزن تا yt-dlp آپدیت شود.\n"
             "• اگر باز هم نشد، در پنل ادمین → 🍪 کوکی یوتیوب را دوباره آپلود کن (Get cookies.txt LOCALLY).\n"
-            f"جزئیات: {msg[:300]}"
+            f"جزئیات: {html.escape(msg[:300])}"
         )
     if "sign in to confirm" in low or "precondition check failed" in low:
         return "🔒 یوتیوب احراز سن/بات را می‌خواهد. کوکی معتبر آپلود کن."
-    return f"❌ خطا در بررسی لینک: {msg[:400]}"
+    return f"❌ خطا در بررسی لینک: {html.escape(msg[:400])}"
 
 def _friendly_download_error(platform: str, msg: str) -> str:
     low = msg.lower()
@@ -166,8 +167,8 @@ def _friendly_download_error(platform: str, msg: str) -> str:
         if "ffmpeg" in low:
             return "❌ ffmpeg نصب نیست. روی سرور: <code>apt install ffmpeg</code>"
     if "unable to extract" in low:
-        return f"⚠️ یوتیوب ساختار صفحه را تغییر داده. لطفاً ربات را آپدیت کن.\n{msg[:400]}"
-    return f"❌ خطا در دانلود ویدیو:\n{msg[:600]}"
+        return f"⚠️ یوتیوب ساختار صفحه را تغییر داده. لطفاً ربات را آپدیت کن.\n{html.escape(msg[:400])}"
+    return f"❌ خطا در دانلود ویدیو:\n{html.escape(msg[:600])}"
 
 async def spotify_meta(url: str) -> Dict[str, Any]:
     """Obtain public Spotify track metadata without passing Spotify URLs to yt-dlp."""
@@ -220,7 +221,7 @@ async def probe_info(url: str, platform: str) -> Dict[str, Any]:
         )
     except Exception as e:
         log.warning("probe json parse error: %s out=%s", e, _safe_decode(out)[:500])
-        raise RuntimeError(f"❌ پاسخ نامعتبر از دانلودر: {e}")
+        raise RuntimeError(f"❌ پاسخ نامعتبر از دانلودر: {html.escape(str(e))}")
 
 async def download_cover(url: str, platform: str, workdir: Path) -> Path | None:
     """Fetch the platform's thumbnail with the same cookies as video downloads.

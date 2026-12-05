@@ -23,7 +23,7 @@ from bot.db import (
     check_flood_per_min, add_warning, save_video_cover, get_video_cover, delete_video_cover
 )
 from bot.utils.links import find_first_supported_url, platform_emoji, platform_name_fa, is_audio_only_platform
-from bot.utils.helpers import build_caption, fmt_size, fmt_duration, truncate, random_compliment, fun_greeting
+from bot.utils.helpers import build_caption, truncate_caption, escape_html, fmt_size, fmt_duration, truncate, random_compliment, fun_greeting
 from bot.utils.captcha import generate_captcha, captcha_expired
 from bot.utils.downloader import download_media, download_cover
 from bot.utils.force_join import check_user_joined
@@ -343,7 +343,7 @@ async def do_download(trigger_msg: Message, bot: Bot, url: str, platform: str, q
             if asize > effective_limit_mb:
                 await status_msg.edit_text(f"⚠️ فایل صوتی خیلی بزرگه ({asize:.1f}MB) — سقف {effective_limit_mb}MB", parse_mode="HTML")
                 return
-            await bot.send_audio(chat_id=chat_id, audio=FSInputFile(audio_path), title=(meta.get("title") or "audio")[:64], performer=meta.get("uploader") or "", duration=int(meta.get("duration") or 0), caption=f"🎧 {truncate(meta.get('title',''),80)}\n👤 {truncate(meta.get('artist') or meta.get('uploader') or '', 80)}\n{random_compliment()}", parse_mode="HTML")
+            await bot.send_audio(chat_id=chat_id, audio=FSInputFile(audio_path), title=(meta.get("title") or "audio")[:64], performer=meta.get("uploader") or "", duration=int(meta.get("duration") or 0), caption=f"🎧 {escape_html(truncate(meta.get('title',''),80))}\n👤 {escape_html(truncate(meta.get('artist') or meta.get('uploader') or '', 80))}\n{random_compliment()}", parse_mode="HTML")
             if both_audio:
                 pass
             auto_h = float(await get_setting("auto_delete_hours", "0") or 0)
@@ -365,10 +365,10 @@ async def do_download(trigger_msg: Message, bot: Bot, url: str, platform: str, q
         caption += f"\n\n{random_compliment()}"
 
         if vsize_mb > effective_limit_mb:
-            await status_msg.edit_text(f"⚠️ <b>ویدیو خیلی حجیمه ({vsize_mb:.1f}MB)</b>\nسقف {effective_limit_mb}MB — برای 2GB لوکال API رو فعال کن.\n🎬 {truncate(meta.get('title',''),80)}", parse_mode="HTML")
+            await status_msg.edit_text(f"⚠️ <b>ویدیو خیلی حجیمه ({vsize_mb:.1f}MB)</b>\nسقف {effective_limit_mb}MB — برای 2GB لوکال API رو فعال کن.\n🎬 {escape_html(truncate(meta.get('title',''),80))}", parse_mode="HTML")
             if audio_path and audio_path.exists() and audio_path.stat().st_size/(1024*1024) <= effective_limit_mb:
                 try:
-                    await bot.send_audio(chat_id=chat_id, audio=FSInputFile(audio_path), title=(meta.get("title") or "audio")[:60], duration=int(meta.get("duration") or 0), caption=f"🎧 صدای جدا — {meta.get('title','')[:100]}")
+                    await bot.send_audio(chat_id=chat_id, audio=FSInputFile(audio_path), title=(meta.get("title") or "audio")[:60], duration=int(meta.get("duration") or 0), caption=f"🎧 صدای جدا — {escape_html(meta.get('title','')[:100])}")
                 except: pass
             await log_download(user_id, platform, url, meta.get("title",""), int(meta.get("duration") or 0), int(video_path.stat().st_size), success=0, error=f"too_large_{vsize_mb:.1f}MB")
             return
@@ -388,9 +388,9 @@ async def do_download(trigger_msg: Message, bot: Bot, url: str, platform: str, q
         keyboard = after_video_kb(platform, url, cover_token)
         try:
             try:
-                sent_video_msg = await bot.send_video(chat_id=chat_id, video=FSInputFile(video_path), caption=caption[:1024], parse_mode="HTML", supports_streaming=True, duration=int(meta.get("duration") or 0), width=int(meta.get("width") or 0) or None, height=int(meta.get("height") or 0) or None, reply_markup=keyboard)
+                sent_video_msg = await bot.send_video(chat_id=chat_id, video=FSInputFile(video_path), caption=truncate_caption(caption), parse_mode="HTML", supports_streaming=True, duration=int(meta.get("duration") or 0), width=int(meta.get("width") or 0) or None, height=int(meta.get("height") or 0) or None, reply_markup=keyboard)
             except TelegramBadRequest:
-                sent_video_msg = await bot.send_document(chat_id=chat_id, document=FSInputFile(video_path, filename=f"{Path(video_path).stem}.mp4"), caption=caption[:1024], parse_mode="HTML", reply_markup=keyboard)
+                sent_video_msg = await bot.send_document(chat_id=chat_id, document=FSInputFile(video_path, filename=f"{Path(video_path).stem}.mp4"), caption=truncate_caption(caption), parse_mode="HTML", reply_markup=keyboard)
         except Exception:
             if cover_token:
                 try:
@@ -408,12 +408,12 @@ async def do_download(trigger_msg: Message, bot: Bot, url: str, platform: str, q
         if (show_audio or both_audio) and audio_path and audio_path.exists() and audio_path.stat().st_size/(1024*1024) <= effective_limit_mb:
             try:
                 await asyncio.sleep(0.4)
-                sent_audio_msg = await bot.send_audio(chat_id=chat_id, audio=FSInputFile(audio_path), title=(meta.get("title") or "audio")[:64], performer=meta.get("uploader") or "", duration=int(meta.get("duration") or 0), caption=f"🎧 <b>فایل صوتی جدا</b>\n🎬 {truncate(meta.get('title',''),60)}\n⏱️ {fmt_duration(meta.get('duration'))}", parse_mode="HTML")
+                sent_audio_msg = await bot.send_audio(chat_id=chat_id, audio=FSInputFile(audio_path), title=(meta.get("title") or "audio")[:64], performer=meta.get("uploader") or "", duration=int(meta.get("duration") or 0), caption=f"🎧 <b>فایل صوتی جدا</b>\n🎬 {escape_html(truncate(meta.get('title',''),60))}\n⏱️ {fmt_duration(meta.get('duration'))}", parse_mode="HTML")
                 if auto_h > 0 and sent_audio_msg:
                     await queue_auto_delete(chat_id, sent_audio_msg.message_id, auto_h)
             except TelegramBadRequest:
                 try:
-                    sent_audio_msg = await bot.send_document(chat_id=chat_id, document=FSInputFile(audio_path), caption=f"🎧 صدای ویدیو — {truncate(meta.get('title',''),80)}")
+                    sent_audio_msg = await bot.send_document(chat_id=chat_id, document=FSInputFile(audio_path), caption=f"🎧 صدای ویدیو — {escape_html(truncate(meta.get('title',''),80))}")
                     if auto_h > 0 and sent_audio_msg:
                         await queue_auto_delete(chat_id, sent_audio_msg.message_id, auto_h)
                 except: pass
@@ -462,7 +462,7 @@ async def do_download(trigger_msg: Message, bot: Bot, url: str, platform: str, q
         except: pass
     except Exception as e:
         log.exception("download error %s %s", url, e)
-        try: await status_msg.edit_text(f"❌ خطای غیرمنتظره\n<code>{truncate(str(e),300)}</code>", parse_mode="HTML")
+        try: await status_msg.edit_text(f"❌ خطای غیرمنتظره\n<code>{escape_html(truncate(str(e),300))}</code>", parse_mode="HTML")
         except: pass
         await log_download(user_id, platform, url, "", 0, 0, success=0, error=str(e)[:400])
     finally:
@@ -534,11 +534,11 @@ async def handle_link(message: Message, bot: Bot):
 
     use_quality = (await get_setting("quality_selection","1"))=="1" and not is_audio_only_platform(platform)
     if use_quality:
-        status_msg = await message.answer(f"{emoji} <b>دارم لینک {pname} رو بررسی می‌کنم...</b> 🔍\n🔗 <code>{truncate(url,80)}</code>\n⏳ چند ثانیه صبر کن...", parse_mode="HTML")
+        status_msg = await message.answer(f"{emoji} <b>دارم لینک {pname} رو بررسی می‌کنم...</b> 🔍\n🔗 <code>{escape_html(truncate(url,80))}</code>\n⏳ چند ثانیه صبر کن...", parse_mode="HTML")
         try:
             from bot.utils.downloader import probe_info as _probe
             meta = await _probe(url, platform)
-            title = meta.get("title","")[:60]
+            title = escape_html(meta.get("title","")[:60])
             dur = fmt_duration(meta.get("duration"))
             token = uuid.uuid4().hex[:8]
             await save_pending(token, user_id, url, platform, json.dumps(meta, ensure_ascii=False))
@@ -556,5 +556,5 @@ async def handle_link(message: Message, bot: Bot):
             except: pass
             pass
 
-    status_msg = await message.answer(f"{emoji} <b>در حال پردازش لینک {pname}...</b>\n🔗 <code>{truncate(url,80)}</code>\n{random_compliment()} ⏳", parse_mode="HTML")
+    status_msg = await message.answer(f"{emoji} <b>در حال پردازش لینک {pname}...</b>\n🔗 <code>{escape_html(truncate(url,80))}</code>\n{random_compliment()} ⏳", parse_mode="HTML")
     await do_download(message, bot, url, platform, status_msg=status_msg, max_h=int(await get_setting("max_video_height","1080") or 1080))
