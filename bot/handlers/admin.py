@@ -68,8 +68,8 @@ async def show_main(target: Message | CallbackQuery):
             "👑 <b>پنل مدیریت MediGo</b>\n"
             f"🏷️ نسخه <code>{VERSION}</code>\n"
             f"👥 کاربران: <b>{total_users}</b> | 📥 امروز: <b>{dl_today}</b> | 📨 درخواست: <b>{req_today}</b>\n"
-            f"⚙️ کیفیت: <b>{settings.get('max_video_height','1080')}p</b> | 🛠️ تعمیر: <b>{'ON' if settings.get('maintenance_mode')=='1' else 'OFF'}</b>\n"
-            f"🛡️ کپچا: <b>{'ON' if settings.get('captcha_enabled','0')=='1' else 'OFF'}</b> | 🗑️ حذف: <b>{settings.get('auto_delete_hours','0')}h</b>\n"
+            f"⚙️ کیفیت: <b>{escape_html(settings.get('max_video_height','1080'))}p</b> | 🛠️ تعمیر: <b>{'ON' if settings.get('maintenance_mode')=='1' else 'OFF'}</b>\n"
+            f"🛡️ کپچا: <b>{'ON' if settings.get('captcha_enabled','0')=='1' else 'OFF'}</b> | 🗑️ حذف: <b>{escape_html(settings.get('auto_delete_hours','0'))}h</b>\n"
             "━━━━━━━━━━━━━━━\n"
             "یک گزینه رو انتخاب کن 👇"
         )
@@ -89,14 +89,15 @@ async def show_main(target: Message | CallbackQuery):
         log.exception("show_main error: %s", e)
         try:
             if isinstance(target, Message):
-                await target.answer(f"❌ خطا در پنل: {e}", parse_mode="HTML")
+                await target.answer(f"❌ خطا در پنل: {escape_html(str(e))}", parse_mode="HTML")
             else:
-                await target.message.answer(f"❌ خطا در پنل: {e}", parse_mode="HTML")
+                await target.message.answer(f"❌ خطا در پنل: {escape_html(str(e))}", parse_mode="HTML")
                 await target.answer()
         except: pass
 
 @router.callback_query(ADMIN_FILTER, F.data == "adm:main")
-async def cb_main(callback: CallbackQuery):
+async def cb_main(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
     await show_main(callback)
 
 @router.callback_query(ADMIN_FILTER, F.data == "adm:close")
@@ -134,7 +135,7 @@ async def cb_stats(callback: CallbackQuery):
         if plat_stats:
             lines.append("\n🎬 <b>تفکیک پلتفرم (۷ روز):</b>")
             for plat, cnt in plat_stats:
-                lines.append(f"• {plat or '?'}: <b>{cnt}</b>")
+                lines.append(f"• {escape_html(plat or '?')}: <b>{cnt}</b>")
         if top_users:
             lines.append("\n🏆 <b>برترین کاربران (۷ روز):</b>")
             for uid, cnt in top_users:
@@ -216,19 +217,18 @@ async def cb_cfg(callback: CallbackQuery, state: FSMContext):
             return
 
         prompts = {
-            "max_video_height": "🎞️ حداکثر کیفیت رو بفرست (مثلاً 1080):\nفعلی: <code>{cur}</code>",
-            "caption_template": "📝 قالب کپشن:\n<code>{title}</code> <code>{uploader}</code> <code>{view_count}</code> <code>{like_count}</code> <code>{duration}</code> <code>{bot_username}</code>\n\nفعلی:\n<code>{cur}</code>",
-            "welcome_message": "👋 پیام خوش‌آمد (از {name} و {bot_name} استفاده کن):\n\nفعلی:\n{cur}",
-            "max_duration_sec": "⏱️ حداکثر طول ویدیو به ثانیه (3600=1ساعت):\nفعلی: <code>{cur}</code>",
-            "rate_limit_per_hour": "🚦 سقف ساعتی هر کاربر:\nفعلی: <code>{cur}</code>",
-            "maintenance_text": "🛠️ متن حالت تعمیر:\nفعلی:\n{cur}",
-            "auto_delete_hours": "🗑️ حذف خودکار بعد چند ساعت؟ (0=خاموش):\nفعلی: <code>{cur}</code>",
-            "log_channel": "📢 آیدی کانال لاگ رو بفرست (مثلاً @mylog یا -100...):\nفعلی: <code>{cur}</code>\nبرای حذف بنویس: clear",
-            "daily_report_time": "📅 ساعت گزارش روزانه (HH:MM مثلاً 09:00):\nفعلی: <code>{cur}</code>",
+            "max_video_height": "🎞️ حداکثر کیفیت رو بفرست (مثلاً 1080):",
+            "caption_template": "📝 قالب کپشن:\n<code>{title}</code> <code>{uploader}</code> <code>{view_count}</code> <code>{like_count}</code> <code>{duration}</code> <code>{bot_username}</code>",
+            "welcome_message": "👋 پیام خوش‌آمد (از {name} و {bot_name} استفاده کن):",
+            "max_duration_sec": "⏱️ حداکثر طول ویدیو به ثانیه (3600=1ساعت):",
+            "rate_limit_per_hour": "🚦 سقف ساعتی هر کاربر:",
+            "maintenance_text": "🛠️ متن حالت تعمیر:",
+            "auto_delete_hours": "🗑️ حذف خودکار بعد چند ساعت؟ (0=خاموش):",
+            "log_channel": "📢 آیدی کانال لاگ رو بفرست؛ برای حذف بنویس clear:",
+            "daily_report_time": "📅 ساعت گزارش روزانه (HH:MM مثلاً 09:00):",
         }
-        prompt = prompts.get(key, f"مقدار جدید <code>{key}</code>:\nفعلی: <code>{cur}</code>")
-        cur_esc = escape_html(cur[:800])
-        prompt = prompt.format(cur=cur_esc if key != "welcome_message" else cur[:800])
+        prompt = prompts.get(key, "مقدار جدید <code>" + escape_html(key) + "</code>:")
+        prompt += "\n\nفعلی:\n<code>" + escape_html(cur[:800]) + "</code>"
         await state.set_state(AdminState.wait_value)
         await state.update_data(cfg_key=key)
         await callback.message.answer(prompt, parse_mode="HTML", reply_markup=cancel_kb())
@@ -280,7 +280,7 @@ async def msg_cfg_value(message: Message, state: FSMContext, bot: Bot):
         val = ""
     await set_setting(key, val)
     await state.clear()
-    await message.answer(f"✅ <b>{key}</b> شد:\n<code>{escape_html(val[:500])}</code>", parse_mode="HTML", reply_markup=back_to_main_kb())
+    await message.answer(f"✅ <b>{escape_html(key)}</b> شد:\n<code>{escape_html(val[:500])}</code>", parse_mode="HTML", reply_markup=back_to_main_kb())
 
 # ---------- Channels ----------
 @router.callback_query(ADMIN_FILTER, F.data == "adm:channels")
@@ -453,7 +453,7 @@ async def cb_users_sub(callback: CallbackQuery, state: FSMContext):
         for r in rows:
             uid,uname,fname,dls,banned=r
             flag="🚫" if banned else "✅"
-            lines.append(f"{flag} <code>{uid}</code> @{uname or '-'} — {escape_html(fname or '')} | 📥{dls}")
+            lines.append(f"{flag} <code>{uid}</code> @{escape_html(uname or '-')} — {escape_html(fname or '')} | 📥{dls}")
             kb.row(InlineKeyboardButton(text=f"{'آنبن' if banned else 'بن'} {uid}", callback_data=f"adm:usr:ban:{uid}"), InlineKeyboardButton(text=f"📨 {uid}", callback_data=f"adm:usr:msg:{uid}"))
         nav=[]
         if offset>0: nav.append(InlineKeyboardButton(text="◀️ قبلی", callback_data=f"adm:users:list:{max(0,offset-20)}"))
@@ -490,7 +490,7 @@ async def msg_user_search(message: Message, state: FSMContext):
         if not r: continue
         uid,uname,fname,dls,banned=r[0],r[1],r[2],r[3],r[4] if len(r)>=5 else 0
         flag="🚫" if banned else "✅"
-        lines.append(f"{flag} <code>{uid}</code> @{uname or '-'} — {escape_html(fname or '')} | 📥{dls}")
+        lines.append(f"{flag} <code>{uid}</code> @{escape_html(uname or '-')} — {escape_html(fname or '')} | 📥{dls}")
         kb.row(InlineKeyboardButton(text=f"{'آنبن' if banned else 'بن'} {uid}", callback_data=f"adm:usr:ban:{uid}"), InlineKeyboardButton(text="📨 پیام", callback_data=f"adm:usr:msg:{uid}"))
     kb.row(InlineKeyboardButton(text="🔙 پنل", callback_data="adm:main"))
     await message.answer("\n".join(lines), parse_mode="HTML", reply_markup=kb.as_markup())
@@ -575,7 +575,7 @@ async def cb_logs(callback: CallbackQuery):
         uid,plat,title,ok,ts=r
         t=time.strftime("%m-%d %H:%M", time.localtime(ts)) if ts else ""
         flag="✅" if ok else "❌"
-        lines.append(f"{flag} {plat or '?'} | <code>{uid}</code> | {t}\n {escape_html((title or '')[:40])}")
+        lines.append(f"{flag} {escape_html(plat or '?')} | <code>{uid}</code> | {t}\n {escape_html((title or '')[:40])}")
     await callback.message.edit_text("\n".join(lines), parse_mode="HTML", reply_markup=back_to_main_kb())
     try: await callback.answer()
     except: pass
@@ -623,7 +623,7 @@ async def cb_cookies_sub(callback: CallbackQuery, state: FSMContext):
         plat=callback.data.split(":")[3]
         await state.set_state(AdminState.wait_cookie_upload)
         await state.update_data(cookie_platform=plat)
-        await callback.message.answer(f"📤 فایل کوکی <b>{plat}</b> رو به صورت فایل بفرست.", parse_mode="HTML", reply_markup=cancel_kb())
+        await callback.message.answer(f"📤 فایل کوکی <b>{escape_html(plat)}</b> رو به صورت فایل بفرست.", parse_mode="HTML", reply_markup=cancel_kb())
         try: await callback.answer()
         except: pass
 
@@ -641,7 +641,7 @@ async def msg_cookie_upload(message: Message, state: FSMContext, bot: Bot):
         if "Netscape" not in h and len(h)<20:
             await message.answer("⚠️ فرمت مشکوکه ولی ذخیره شد.", reply_markup=back_to_main_kb())
         else:
-            await message.answer(f"✅ کوکی <b>{plat}</b> ذخیره شد ({fmt_size(target.stat().st_size)})", parse_mode="HTML", reply_markup=back_to_main_kb())
+            await message.answer(f"✅ کوکی <b>{escape_html(plat)}</b> ذخیره شد ({fmt_size(target.stat().st_size)})", parse_mode="HTML", reply_markup=back_to_main_kb())
         await state.clear()
     except Exception as e:
         await message.answer(f"❌ خطا: {e}", reply_markup=back_to_main_kb())
@@ -658,7 +658,7 @@ async def msg_cookie_text(message: Message, state: FSMContext):
     mapping={"youtube":COOKIES_YT,"instagram":COOKIES_IG,"tiktok":COOKIES_TT,"pinterest":COOKIES_PIN,"twitter":COOKIES_TW,"facebook":COOKIES_FB,"soundcloud":COOKIES_SC,"spotify":COOKIES_SP,"threads":COOKIES_TH}
     target=mapping.get(plat, COOKIES_DIR/"cookies.txt")
     target.write_text(message.text)
-    await message.answer(f"✅ کوکی <b>{plat}</b> ذخیره شد.", parse_mode="HTML", reply_markup=back_to_main_kb())
+    await message.answer(f"✅ کوکی <b>{escape_html(plat)}</b> ذخیره شد.", parse_mode="HTML", reply_markup=back_to_main_kb())
     await state.clear()
 
 # ---------- Captcha & Antispam ----------
@@ -669,7 +669,7 @@ async def cb_captcha_panel(callback: CallbackQuery):
         "🛡️ <b>کپچا و ضداسپم</b>\n\n"
         "کپچا فقط بار اول /start میاد.\n"
         "ضداسپم: اگر کاربر بیش از حد لینک بفرسته موقت بن می‌شه.\n"
-        f"کپچا: {'✅' if s.get('captcha_enabled')=='1' else '❌'} | حالت: {s.get('captcha_mode')}\n"
+        f"کپچا: {'✅' if s.get('captcha_enabled')=='1' else '❌'} | حالت: {escape_html(s.get('captcha_mode') or '')}\n"
         f"ضداسپم: {'✅' if s.get('antispam_enabled')=='1' else '❌'}\n"
     )
     await callback.message.edit_text(txt, parse_mode="HTML", reply_markup=admin_captcha_kb(s))
@@ -686,7 +686,7 @@ async def cb_logchan(callback: CallbackQuery):
         "رویدادها (عضو جدید، دانلود، بن) کجا بره؟\n"
         f"کانال: <code>{escape_html(ch)}</code>\n"
         f"به ادمین خصوصی: {'✅' if s.get('log_to_admin_dm')=='1' else '❌'}\n"
-        f"گزارش روزانه: {'✅' if s.get('daily_report_enabled')=='1' else '❌'} ساعت {s.get('daily_report_time','09:00')}\n"
+        f"گزارش روزانه: {'✅' if s.get('daily_report_enabled')=='1' else '❌'} ساعت {escape_html(s.get('daily_report_time','09:00'))}\n"
         "ربات باید در کانال ادمین باشه.\n"
     )
     await callback.message.edit_text(txt, parse_mode="HTML", reply_markup=admin_logchan_kb(s))
@@ -722,7 +722,7 @@ async def cb_autodel(callback: CallbackQuery):
     txt=(
         "🗑️ <b>حذف خودکار</b>\n\n"
         "ویدیو و صدا بعد از X ساعت خودکار پاک می‌شن (برای صرفه‌جویی).\n"
-        f"فعلی: <b>{s.get('auto_delete_hours','0')} ساعت</b> (0=خاموش)\n"
+        f"فعلی: <b>{escape_html(s.get('auto_delete_hours','0'))} ساعت</b> (0=خاموش)\n"
     )
     await callback.message.edit_text(txt, parse_mode="HTML", reply_markup=admin_autodel_kb(s))
     try: await callback.answer()

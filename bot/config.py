@@ -8,7 +8,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-for p in [Path("/opt/mediodl-bot/.env"), BASE_DIR / ".env", BASE_DIR / ".env.example"]:
+for p in [Path("/opt/mediodl-bot/.env"), BASE_DIR / ".env"]:
     if p.exists():
         load_dotenv(p, override=False)
 
@@ -110,7 +110,7 @@ DEFAULT_SETTINGS = {
 
 # ---- Runtime checks ----
 IS_PRODUCTION = Path("/opt/mediodl-bot").exists()
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 # Platform detection helpers
 YOUTUBE_RE = re.compile(r"(https?://)?(www\.)?(youtube\.com|youtu\.be|youtube-nocookie\.com)/(watch\?v=|shorts/|embed/|v/)?[A-Za-z0-9_\-]{6,}", re.I)

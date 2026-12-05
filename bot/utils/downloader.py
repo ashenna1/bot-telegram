@@ -11,6 +11,10 @@ import subprocess
 from pathlib import Path
 from typing import Dict, Any
 import logging
+import re
+import html
+from urllib.parse import urlsplit
+import aiohttp
 
 from bot.config import (
     MAX_VIDEO_HEIGHT, MAX_DURATION_SEC, TMP_DIR, COOKIES_DIR,
@@ -122,7 +126,7 @@ def _friendly_probe_error(platform: str, msg: str) -> str:
             "• روی سرور: <code>mediodl update</code> بزن\n"
             "• کوکی یوتیوب را دوباره با فرمت Netscape (Get cookies.txt LOCALLY) آپلود کن\n"
             "• اگر کوکی از مرورگر فارسی گرفتی، مطمئن شو فایل utf-8 باشد\n"
-            f"جزئیات: {msg[:300]}"
+            f"جزئیات: {html.escape(msg[:300])}"
         )
     if "private" in low or "login" in low or "sign in" in low:
         return "🔒 این محتوا خصوصی است یا نیاز به ورود دارد. کوکی یوتیوب را در پنل ادمین بروزرسانی کن."
@@ -136,11 +140,11 @@ def _friendly_probe_error(platform: str, msg: str) -> str:
             "• معمولاً به خاطر تغییر Player یوتیوب یا نبود PO Token است.\n"
             "• روی سرور: <code>mediodl update</code> بزن تا yt-dlp آپدیت شود.\n"
             "• اگر باز هم نشد، در پنل ادمین → 🍪 کوکی یوتیوب را دوباره آپلود کن (Get cookies.txt LOCALLY).\n"
-            f"جزئیات: {msg[:300]}"
+            f"جزئیات: {html.escape(msg[:300])}"
         )
     if "sign in to confirm" in low or "precondition check failed" in low:
         return "🔒 یوتیوب احراز سن/بات را می‌خواهد. کوکی معتبر آپلود کن."
-    return f"❌ خطا در بررسی لینک: {msg[:400]}"
+    return f"❌ خطا در بررسی لینک: {html.escape(msg[:400])}"
 
 def _friendly_download_error(platform: str, msg: str) -> str:
     low = msg.lower()
@@ -163,10 +167,33 @@ def _friendly_download_error(platform: str, msg: str) -> str:
         if "ffmpeg" in low:
             return "❌ ffmpeg نصب نیست. روی سرور: <code>apt install ffmpeg</code>"
     if "unable to extract" in low:
-        return f"⚠️ یوتیوب ساختار صفحه را تغییر داده. لطفاً ربات را آپدیت کن.\n{msg[:400]}"
-    return f"❌ خطا در دانلود ویدیو:\n{msg[:600]}"
+        return f"⚠️ یوتیوب ساختار صفحه را تغییر داده. لطفاً ربات را آپدیت کن.\n{html.escape(msg[:400])}"
+    return f"❌ خطا در دانلود ویدیو:\n{html.escape(msg[:600])}"
+
+async def spotify_meta(url: str) -> Dict[str, Any]:
+    """Obtain public Spotify track metadata without passing Spotify URLs to yt-dlp."""
+    parsed = urlsplit(url)
+    match = re.fullmatch(r"/track/([A-Za-z0-9]+)/*", parsed.path)
+    if parsed.scheme != "https" or parsed.hostname != "open.spotify.com" or not match:
+        raise RuntimeError("❌ فعلاً فقط لینک آهنگ اسپاتیفای پشتیبانی می‌شود، نه آلبوم یا پلی‌لیست.")
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+            async with session.get("https://open.spotify.com/oembed", params={"url": url}) as response:
+                response.raise_for_status()
+                data = await response.json()
+        title = str(data.get("title") or "").strip()
+        if not title:
+            raise ValueError("missing title")
+        artist = str(data.get("author_name") or "").strip()
+        return {"id": match.group(1), "title": title, "track": title, "artist": artist,
+                "uploader": artist, "duration": 0, "thumbnail": data.get("thumbnail_url"),
+                "webpage_url": url, "extractor": "spotify"}
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError):
+        raise RuntimeError("❌ اطلاعات آهنگ اسپاتیفای در دسترس نیست؛ لینک را بررسی کن و دوباره تلاش کن.") from None
 
 async def probe_info(url: str, platform: str) -> Dict[str, Any]:
+    if platform == "spotify":
+        return await spotify_meta(url)
     cmd = [YTDLP_BIN, "--dump-json", "--no-download", "--no-playlist"] + _base_opts(platform, for_probe=True) + [url]
     proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
@@ -178,8 +205,6 @@ async def probe_info(url: str, platform: str) -> Dict[str, Any]:
     if proc.returncode != 0:
         msg = (_safe_decode(err) or _safe_decode(out))[:2000]
         log.warning("probe failed %s platform=%s: %s", url, platform, msg)
-        if platform == "spotify":
-            raise RuntimeError("SPOTIFY_SEARCH_FALLBACK")
         low = msg.lower()
         if "no video formats found" in low:
             raise RuntimeError(_friendly_probe_error(platform, msg))
@@ -196,7 +221,7 @@ async def probe_info(url: str, platform: str) -> Dict[str, Any]:
         )
     except Exception as e:
         log.warning("probe json parse error: %s out=%s", e, _safe_decode(out)[:500])
-        raise RuntimeError(f"❌ پاسخ نامعتبر از دانلودر: {e}")
+        raise RuntimeError(f"❌ پاسخ نامعتبر از دانلودر: {html.escape(str(e))}")
 
 async def download_cover(url: str, platform: str, workdir: Path) -> Path | None:
     """Fetch the platform's thumbnail with the same cookies as video downloads.
@@ -244,20 +269,20 @@ def _build_format(max_h: int, audio_only: bool = False) -> str:
     )
     return fmt
 
-async def download_media(url: str, platform: str, max_height: int | None = None, workdir: Path | None = None, audio_only: bool = False) -> Dict[str, Any]:
+async def download_media(url: str, platform: str, max_height: int | None = None, workdir: Path | None = None, audio_only: bool = False, meta_probe: dict | None = None) -> Dict[str, Any]:
     max_h = max_height or MAX_VIDEO_HEIGHT
     uid = uuid.uuid4().hex[:10]
     base = (workdir or TMP_DIR) / f"dl_{uid}"
     base.mkdir(parents=True, exist_ok=True)
 
-    # 1) Probe
-    try:
-        meta = await probe_info(url, platform)
-    except RuntimeError as e:
-        # Special Spotify fallback
-        if "SPOTIFY_SEARCH_FALLBACK" in str(e):
-            raise
-        raise
+    # Reuse the metadata already obtained for quality selection, when available.
+    meta = meta_probe if meta_probe is not None else await probe_info(url, platform)
+    download_url, download_platform = url, platform
+    if platform == "spotify":
+        from bot.utils.helpers import spotify_to_search_query
+        download_url = "ytsearch1:" + spotify_to_search_query(meta)
+        download_platform = "youtube"
+        audio_only = True
 
     duration = meta.get("duration") or 0
     if duration and duration > MAX_DURATION_SEC:
@@ -274,7 +299,7 @@ async def download_media(url: str, platform: str, max_height: int | None = None,
             "--extract-audio", "--audio-format", "mp3", "--audio-quality", "0",
             "--no-playlist",
             "--concurrent-fragments", "3",
-        ] + _base_opts(platform) + [url]
+        ] + _base_opts(download_platform) + [download_url]
         log.info("Downloading audio-only: %s", url)
         proc = await asyncio.create_subprocess_exec(*cmd_audio_dl, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         try:
@@ -350,13 +375,13 @@ async def download_media(url: str, platform: str, max_height: int | None = None,
 
     # File discovery
     video_cands = sorted(base.glob("*"), key=lambda p: p.stat().st_size if p.exists() else 0, reverse=True)
-    video_files = [p for p in video_cands if p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov", ".m4a") and p.stat().st_size > 1024]
+    video_files = [p for p in video_cands if p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov") and p.stat().st_size > 1024]
     # Also handle case where yt-dlp produced separate video/audio not merged (mp4 may not exist)
     if not video_files:
         # Debug list
         all_files = list(base.glob("*"))
         log.warning("No video file found, dir contents: %s", all_files)
-        raise RuntimeError("❌ فایل ویدیویی یافت نشد. فرمت درخواستی موجود نبود — کیفیت دیگری انتخاب کن.")
+        raise RuntimeError("❌ فایل ویدیویی یافت نشد. فرمت درخواستی موجود نبود — کیفیت دیگری انتخاب کن یا فقط صدا را بزن.")
 
     video_path = video_files[0]
     # If file is webm and we need mp4, ffmpeg merge already done but keep as is; Telegram accepts webm as video? Convert if needed?
@@ -401,11 +426,7 @@ async def download_media(url: str, platform: str, max_height: int | None = None,
     }
 
 async def download_spotify_via_search(spotify_url: str, workdir: Path | None = None) -> Dict[str, Any]:
-    meta = await probe_info(spotify_url, "spotify")
-    query = meta.get("title") or spotify_url
-    search_url = f"ytsearch1:{query}"
-    log.info("Spotify fallback search: %s", search_url)
-    return await download_media(search_url, "youtube", workdir=workdir)
+    return await download_media(spotify_url, "spotify", workdir=workdir, audio_only=True)
 
 def cleanup_tmp(path: Path):
     try:
