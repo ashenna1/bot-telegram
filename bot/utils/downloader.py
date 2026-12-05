@@ -11,6 +11,9 @@ import subprocess
 from pathlib import Path
 from typing import Dict, Any
 import logging
+import re
+from urllib.parse import urlsplit
+import aiohttp
 
 from bot.config import (
     MAX_VIDEO_HEIGHT, MAX_DURATION_SEC, TMP_DIR, COOKIES_DIR,
@@ -166,7 +169,30 @@ def _friendly_download_error(platform: str, msg: str) -> str:
         return f"⚠️ یوتیوب ساختار صفحه را تغییر داده. لطفاً ربات را آپدیت کن.\n{msg[:400]}"
     return f"❌ خطا در دانلود ویدیو:\n{msg[:600]}"
 
+async def spotify_meta(url: str) -> Dict[str, Any]:
+    """Obtain public Spotify track metadata without passing Spotify URLs to yt-dlp."""
+    parsed = urlsplit(url)
+    match = re.fullmatch(r"/track/([A-Za-z0-9]+)/*", parsed.path)
+    if parsed.scheme != "https" or parsed.hostname != "open.spotify.com" or not match:
+        raise RuntimeError("❌ فعلاً فقط لینک آهنگ اسپاتیفای پشتیبانی می‌شود، نه آلبوم یا پلی‌لیست.")
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+            async with session.get("https://open.spotify.com/oembed", params={"url": url}) as response:
+                response.raise_for_status()
+                data = await response.json()
+        title = str(data.get("title") or "").strip()
+        if not title:
+            raise ValueError("missing title")
+        artist = str(data.get("author_name") or "").strip()
+        return {"id": match.group(1), "title": title, "track": title, "artist": artist,
+                "uploader": artist, "duration": 0, "thumbnail": data.get("thumbnail_url"),
+                "webpage_url": url, "extractor": "spotify"}
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError):
+        raise RuntimeError("❌ اطلاعات آهنگ اسپاتیفای در دسترس نیست؛ لینک را بررسی کن و دوباره تلاش کن.") from None
+
 async def probe_info(url: str, platform: str) -> Dict[str, Any]:
+    if platform == "spotify":
+        return await spotify_meta(url)
     cmd = [YTDLP_BIN, "--dump-json", "--no-download", "--no-playlist"] + _base_opts(platform, for_probe=True) + [url]
     proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
@@ -178,8 +204,6 @@ async def probe_info(url: str, platform: str) -> Dict[str, Any]:
     if proc.returncode != 0:
         msg = (_safe_decode(err) or _safe_decode(out))[:2000]
         log.warning("probe failed %s platform=%s: %s", url, platform, msg)
-        if platform == "spotify":
-            raise RuntimeError("SPOTIFY_SEARCH_FALLBACK")
         low = msg.lower()
         if "no video formats found" in low:
             raise RuntimeError(_friendly_probe_error(platform, msg))
@@ -244,20 +268,20 @@ def _build_format(max_h: int, audio_only: bool = False) -> str:
     )
     return fmt
 
-async def download_media(url: str, platform: str, max_height: int | None = None, workdir: Path | None = None, audio_only: bool = False) -> Dict[str, Any]:
+async def download_media(url: str, platform: str, max_height: int | None = None, workdir: Path | None = None, audio_only: bool = False, meta_probe: dict | None = None) -> Dict[str, Any]:
     max_h = max_height or MAX_VIDEO_HEIGHT
     uid = uuid.uuid4().hex[:10]
     base = (workdir or TMP_DIR) / f"dl_{uid}"
     base.mkdir(parents=True, exist_ok=True)
 
-    # 1) Probe
-    try:
-        meta = await probe_info(url, platform)
-    except RuntimeError as e:
-        # Special Spotify fallback
-        if "SPOTIFY_SEARCH_FALLBACK" in str(e):
-            raise
-        raise
+    # Reuse the metadata already obtained for quality selection, when available.
+    meta = meta_probe if meta_probe is not None else await probe_info(url, platform)
+    download_url, download_platform = url, platform
+    if platform == "spotify":
+        from bot.utils.helpers import spotify_to_search_query
+        download_url = "ytsearch1:" + spotify_to_search_query(meta)
+        download_platform = "youtube"
+        audio_only = True
 
     duration = meta.get("duration") or 0
     if duration and duration > MAX_DURATION_SEC:
@@ -274,7 +298,7 @@ async def download_media(url: str, platform: str, max_height: int | None = None,
             "--extract-audio", "--audio-format", "mp3", "--audio-quality", "0",
             "--no-playlist",
             "--concurrent-fragments", "3",
-        ] + _base_opts(platform) + [url]
+        ] + _base_opts(download_platform) + [download_url]
         log.info("Downloading audio-only: %s", url)
         proc = await asyncio.create_subprocess_exec(*cmd_audio_dl, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         try:
@@ -401,11 +425,7 @@ async def download_media(url: str, platform: str, max_height: int | None = None,
     }
 
 async def download_spotify_via_search(spotify_url: str, workdir: Path | None = None) -> Dict[str, Any]:
-    meta = await probe_info(spotify_url, "spotify")
-    query = meta.get("title") or spotify_url
-    search_url = f"ytsearch1:{query}"
-    log.info("Spotify fallback search: %s", search_url)
-    return await download_media(search_url, "youtube", workdir=workdir)
+    return await download_media(spotify_url, "spotify", workdir=workdir, audio_only=True)
 
 def cleanup_tmp(path: Path):
     try:

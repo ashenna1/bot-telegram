@@ -330,7 +330,7 @@ async def do_download(trigger_msg: Message, bot: Bot, url: str, platform: str, q
     tmp_info = None
     try:
         max_height = max_h or int(await get_setting("max_video_height", "1080") or 1080)
-        result = await download_media(url, platform, max_height=max_height, audio_only=audio_only)
+        result = await download_media(url, platform, max_height=max_height, audio_only=audio_only, meta_probe=meta_probe)
         tmp_info = result
         meta = result["meta"]
         video_path = result.get("video_path")
@@ -343,7 +343,7 @@ async def do_download(trigger_msg: Message, bot: Bot, url: str, platform: str, q
             if asize > effective_limit_mb:
                 await status_msg.edit_text(f"⚠️ فایل صوتی خیلی بزرگه ({asize:.1f}MB) — سقف {effective_limit_mb}MB", parse_mode="HTML")
                 return
-            await bot.send_audio(chat_id=chat_id, audio=FSInputFile(audio_path), title=(meta.get("title") or "audio")[:64], performer=meta.get("uploader") or "", duration=int(meta.get("duration") or 0), caption=f"🎧 {truncate(meta.get('title',''),80)}\n{random_compliment()}", parse_mode="HTML")
+            await bot.send_audio(chat_id=chat_id, audio=FSInputFile(audio_path), title=(meta.get("title") or "audio")[:64], performer=meta.get("uploader") or "", duration=int(meta.get("duration") or 0), caption=f"🎧 {truncate(meta.get('title',''),80)}\n👤 {truncate(meta.get('artist') or meta.get('uploader') or '', 80)}\n{random_compliment()}", parse_mode="HTML")
             if both_audio:
                 pass
             auto_h = float(await get_setting("auto_delete_hours", "0") or 0)
