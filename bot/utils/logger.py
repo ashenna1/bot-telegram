@@ -55,10 +55,10 @@ async def log_download_event(bot: Bot, user_id: int, username: str | None, platf
         return
     status = "✅" if success else "❌"
     txt = (
-        f"{status} <b>دانلود</b> | {platform}\n"
+        f"{status} <b>دانلود</b> | {_escape(platform)}\n"
         f"👤 <code>{user_id}</code> @{_escape(username) or '—'}\n"
-        f"🎬 {_escape(title)[:80]}\n"
-        f"💾 {size} {('— ' + _escape(error)[:100]) if error else ''}"
+        f"🎬 {_escape((title or '')[:80])}\n"
+        f"💾 {_escape(size)} {('— ' + _escape(error[:100])) if error else ''}"
     )
     await send_log(bot, txt)
 

@@ -5,6 +5,7 @@ import asyncio
 import logging
 import sys
 import time
+import html
 from datetime import datetime
 
 from aiogram import Bot, Dispatcher
@@ -95,7 +96,7 @@ async def daily_report_worker(bot: Bot):
                         f"📥 دانلود امروز: <b>{row[1]}</b>\n"
                         f"👤 ورودی جدید: <b>{row[2]}</b>\n"
                         f"📨 درخواست: <b>{row[3]}</b>\n\n"
-                        f"🤖 @{ (await bot.get_me()).username }"
+                        f"🤖 @{html.escape((await bot.get_me()).username or '')}"
                     )
                 else:
                     txt = f"📅 گزارش {today_str}: هنوز آماری نیست."
@@ -166,5 +167,5 @@ async def main():
 if __name__ == "__main__":
     try:
         asyncio.run(main())
-    except (KeyboardInterrupt, SystemExit):
+    except KeyboardInterrupt:
         log.info("Shutdown requested.")
