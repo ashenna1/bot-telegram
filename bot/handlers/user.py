@@ -90,18 +90,10 @@ async def send_captcha_challenge(message: Message, user_id: int):
 # ---- Commands ----
 @router.message(CommandStart())
 async def cmd_start(message: Message, bot: Bot):
-    await upsert_user(message.from_user.id, message.from_user.username, message.from_user.full_name)
+    is_new = await upsert_user(message.from_user.id, message.from_user.username, message.from_user.full_name)
     if await get_setting("maintenance_mode", "0") == "1" and message.from_user.id not in ADMIN_IDS:
         await message.answer(await get_setting("maintenance_text", ""))
         return
-    row = await get_user(message.from_user.id)
-    is_new = False
-    if row:
-        try:
-            if row[4] and row[5] and abs(row[4] - row[5]) < 5:
-                is_new = True
-        except Exception:
-            pass
     if is_new:
         try:
             from bot.utils.logger import log_new_user

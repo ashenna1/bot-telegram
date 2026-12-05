@@ -89,14 +89,15 @@ async def show_main(target: Message | CallbackQuery):
         log.exception("show_main error: %s", e)
         try:
             if isinstance(target, Message):
-                await target.answer(f"❌ خطا در پنل: {e}", parse_mode="HTML")
+                await target.answer(f"❌ خطا در پنل: {escape_html(str(e))}", parse_mode="HTML")
             else:
-                await target.message.answer(f"❌ خطا در پنل: {e}", parse_mode="HTML")
+                await target.message.answer(f"❌ خطا در پنل: {escape_html(str(e))}", parse_mode="HTML")
                 await target.answer()
         except: pass
 
 @router.callback_query(ADMIN_FILTER, F.data == "adm:main")
-async def cb_main(callback: CallbackQuery):
+async def cb_main(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
     await show_main(callback)
 
 @router.callback_query(ADMIN_FILTER, F.data == "adm:close")
@@ -216,19 +217,18 @@ async def cb_cfg(callback: CallbackQuery, state: FSMContext):
             return
 
         prompts = {
-            "max_video_height": "🎞️ حداکثر کیفیت رو بفرست (مثلاً 1080):\nفعلی: <code>{cur}</code>",
-            "caption_template": "📝 قالب کپشن:\n<code>{title}</code> <code>{uploader}</code> <code>{view_count}</code> <code>{like_count}</code> <code>{duration}</code> <code>{bot_username}</code>\n\nفعلی:\n<code>{cur}</code>",
-            "welcome_message": "👋 پیام خوش‌آمد (از {name} و {bot_name} استفاده کن):\n\nفعلی:\n{cur}",
-            "max_duration_sec": "⏱️ حداکثر طول ویدیو به ثانیه (3600=1ساعت):\nفعلی: <code>{cur}</code>",
-            "rate_limit_per_hour": "🚦 سقف ساعتی هر کاربر:\nفعلی: <code>{cur}</code>",
-            "maintenance_text": "🛠️ متن حالت تعمیر:\nفعلی:\n{cur}",
-            "auto_delete_hours": "🗑️ حذف خودکار بعد چند ساعت؟ (0=خاموش):\nفعلی: <code>{cur}</code>",
-            "log_channel": "📢 آیدی کانال لاگ رو بفرست (مثلاً @mylog یا -100...):\nفعلی: <code>{cur}</code>\nبرای حذف بنویس: clear",
-            "daily_report_time": "📅 ساعت گزارش روزانه (HH:MM مثلاً 09:00):\nفعلی: <code>{cur}</code>",
+            "max_video_height": "🎞️ حداکثر کیفیت رو بفرست (مثلاً 1080):",
+            "caption_template": "📝 قالب کپشن:\n<code>{title}</code> <code>{uploader}</code> <code>{view_count}</code> <code>{like_count}</code> <code>{duration}</code> <code>{bot_username}</code>",
+            "welcome_message": "👋 پیام خوش‌آمد (از {name} و {bot_name} استفاده کن):",
+            "max_duration_sec": "⏱️ حداکثر طول ویدیو به ثانیه (3600=1ساعت):",
+            "rate_limit_per_hour": "🚦 سقف ساعتی هر کاربر:",
+            "maintenance_text": "🛠️ متن حالت تعمیر:",
+            "auto_delete_hours": "🗑️ حذف خودکار بعد چند ساعت؟ (0=خاموش):",
+            "log_channel": "📢 آیدی کانال لاگ رو بفرست؛ برای حذف بنویس clear:",
+            "daily_report_time": "📅 ساعت گزارش روزانه (HH:MM مثلاً 09:00):",
         }
-        prompt = prompts.get(key, f"مقدار جدید <code>{key}</code>:\nفعلی: <code>{cur}</code>")
-        cur_esc = escape_html(cur[:800])
-        prompt = prompt.format(cur=cur_esc if key != "welcome_message" else cur[:800])
+        prompt = prompts.get(key, "مقدار جدید <code>" + escape_html(key) + "</code>:")
+        prompt += "\n\nفعلی:\n<code>" + escape_html(cur[:800]) + "</code>"
         await state.set_state(AdminState.wait_value)
         await state.update_data(cfg_key=key)
         await callback.message.answer(prompt, parse_mode="HTML", reply_markup=cancel_kb())
@@ -280,7 +280,7 @@ async def msg_cfg_value(message: Message, state: FSMContext, bot: Bot):
         val = ""
     await set_setting(key, val)
     await state.clear()
-    await message.answer(f"✅ <b>{key}</b> شد:\n<code>{escape_html(val[:500])}</code>", parse_mode="HTML", reply_markup=back_to_main_kb())
+    await message.answer(f"✅ <b>{escape_html(key)}</b> شد:\n<code>{escape_html(val[:500])}</code>", parse_mode="HTML", reply_markup=back_to_main_kb())
 
 # ---------- Channels ----------
 @router.callback_query(ADMIN_FILTER, F.data == "adm:channels")
@@ -453,7 +453,7 @@ async def cb_users_sub(callback: CallbackQuery, state: FSMContext):
         for r in rows:
             uid,uname,fname,dls,banned=r
             flag="🚫" if banned else "✅"
-            lines.append(f"{flag} <code>{uid}</code> @{uname or '-'} — {escape_html(fname or '')} | 📥{dls}")
+            lines.append(f"{flag} <code>{uid}</code> @{escape_html(uname or '-')} — {escape_html(fname or '')} | 📥{dls}")
             kb.row(InlineKeyboardButton(text=f"{'آنبن' if banned else 'بن'} {uid}", callback_data=f"adm:usr:ban:{uid}"), InlineKeyboardButton(text=f"📨 {uid}", callback_data=f"adm:usr:msg:{uid}"))
         nav=[]
         if offset>0: nav.append(InlineKeyboardButton(text="◀️ قبلی", callback_data=f"adm:users:list:{max(0,offset-20)}"))
@@ -490,7 +490,7 @@ async def msg_user_search(message: Message, state: FSMContext):
         if not r: continue
         uid,uname,fname,dls,banned=r[0],r[1],r[2],r[3],r[4] if len(r)>=5 else 0
         flag="🚫" if banned else "✅"
-        lines.append(f"{flag} <code>{uid}</code> @{uname or '-'} — {escape_html(fname or '')} | 📥{dls}")
+        lines.append(f"{flag} <code>{uid}</code> @{escape_html(uname or '-')} — {escape_html(fname or '')} | 📥{dls}")
         kb.row(InlineKeyboardButton(text=f"{'آنبن' if banned else 'بن'} {uid}", callback_data=f"adm:usr:ban:{uid}"), InlineKeyboardButton(text="📨 پیام", callback_data=f"adm:usr:msg:{uid}"))
     kb.row(InlineKeyboardButton(text="🔙 پنل", callback_data="adm:main"))
     await message.answer("\n".join(lines), parse_mode="HTML", reply_markup=kb.as_markup())

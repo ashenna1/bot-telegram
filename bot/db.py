@@ -157,15 +157,18 @@ async def get_all_settings() -> dict:
             return {k: v for k, v in rows}
 
 # --- Users ---
-async def upsert_user(user_id: int, username: str | None, fullname: str):
+async def upsert_user(user_id: int, username: str | None, fullname: str) -> bool:
     now = int(time.time())
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        await db.execute(
-            "INSERT INTO users(user_id, username, fullname, joined_at, last_seen, is_verified) VALUES(?, ?, ?, ?, ?, 0) "
-            "ON CONFLICT(user_id) DO UPDATE SET username=excluded.username, fullname=excluded.fullname, last_seen=?",
-            (user_id, username, fullname, now, now, now),
+        cur = await db.execute(
+            "INSERT OR IGNORE INTO users(user_id, username, fullname, joined_at, last_seen, is_verified) VALUES(?, ?, ?, ?, ?, 0)",
+            (user_id, username, fullname, now, now),
         )
+        is_new = cur.rowcount == 1
+        if not is_new:
+            await db.execute("UPDATE users SET username=?, fullname=?, last_seen=? WHERE user_id=?", (username, fullname, now, user_id))
         await db.commit()
+        return is_new
 
 async def get_user(user_id: int):
     async with aiosqlite.connect(DATABASE_PATH) as db:
