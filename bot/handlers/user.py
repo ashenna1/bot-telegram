@@ -23,7 +23,7 @@ from bot.db import (
     check_flood_per_min, add_warning, clear_expired_bans, save_video_cover, get_video_cover, delete_video_cover
 )
 from bot.utils.links import find_first_supported_url, platform_emoji, platform_name_fa, is_audio_only_platform
-from bot.utils.helpers import build_caption, truncate_caption, escape_html, fmt_size, fmt_duration, truncate, random_compliment, fun_greeting
+from bot.utils.helpers import build_caption, truncate_caption, escape_html, fmt_size, fmt_duration, fmt_views, truncate, random_compliment, fun_greeting
 from bot.utils.captcha import generate_captcha, captcha_expired
 from bot.utils.downloader import download_media, download_cover
 from bot.utils.force_join import check_user_joined
@@ -43,6 +43,14 @@ async def ban_state(user_id: int) -> tuple[bool, int]:
         return False, 0
     until = row[11] if len(row) > 11 else None
     return True, max(0, until - int(time.time())) if until is not None else 0
+
+def format_welcome(template: str, name: str) -> str:
+    from bot.config import DEFAULT_SETTINGS
+    values = {"name": escape_html(name or "دوست"), "bot_name": escape_html(BOT_NAME)}
+    try:
+        return template.format(**values)
+    except (KeyError, IndexError, ValueError):
+        return DEFAULT_SETTINGS["welcome_message"].format(**values)
 
 async def try_set_reaction(bot: Bot, chat_id: int, message_id: int):
     for emoji in ("🙄", "🤔"):
@@ -108,15 +116,15 @@ async def cmd_start(message: Message, bot: Bot):
     if not welcome:
         from bot.config import DEFAULT_SETTINGS
         welcome = DEFAULT_SETTINGS["welcome_message"]
-    welcome = welcome.format(name=message.from_user.first_name or "دوست", bot_name=BOT_NAME)
-    welcome = fun_greeting(message.from_user.first_name or "دوست") + "\n\n" + welcome
+    welcome = format_welcome(welcome, message.from_user.first_name)
+    welcome = fun_greeting(escape_html(message.from_user.first_name or "دوست")) + "\n\n" + welcome
 
     me = await bot.get_me()
     from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📚 راهنما", callback_data="help:show")],
     ])
-    await message.answer(welcome + f"\n\n🤖 @{me.username} — فقط لینک بفرست! 🚀", parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
+    await message.answer(welcome + f"\n\n🤖 @{escape_html(me.username or '')} — فقط لینک بفرست! 🚀", parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
 
 @router.message(Command("help"))
 async def cmd_help(message: Message):
@@ -170,9 +178,9 @@ async def cb_captcha(callback: CallbackQuery, bot: Bot):
         from bot.config import DEFAULT_SETTINGS
         if not welcome:
             welcome = DEFAULT_SETTINGS["welcome_message"]
-        welcome = welcome.format(name=callback.from_user.first_name or "دوست", bot_name=BOT_NAME)
+        welcome = format_welcome(welcome, callback.from_user.first_name)
         me = await bot.get_me()
-        await bot.send_message(callback.message.chat.id, welcome + f"\n\n🤖 @{me.username}", parse_mode="HTML")
+        await bot.send_message(callback.message.chat.id, welcome + f"\n\n🤖 @{escape_html(me.username or '')}", parse_mode="HTML")
     else:
         await inc_captcha_attempt(user_id)
         new_state = await get_captcha(user_id)
@@ -379,10 +387,10 @@ async def do_download(trigger_msg: Message, bot: Bot, url: str, platform: str, q
             if asize > effective_limit_mb:
                 await status_msg.edit_text(f"⚠️ فایل صوتی خیلی بزرگه ({asize:.1f}MB) — سقف {effective_limit_mb}MB", parse_mode="HTML")
                 return
-            await bot.send_audio(chat_id=chat_id, audio=FSInputFile(audio_path), title=(meta.get("title") or "audio")[:64], performer=meta.get("uploader") or "", duration=int(meta.get("duration") or 0), caption=f"🎧 {escape_html(truncate(meta.get('title',''),80))}\n👤 {escape_html(truncate(meta.get('artist') or meta.get('uploader') or '', 80))}\n{random_compliment()}", parse_mode="HTML")
-            if both_audio:
-                pass
+            sent_audio = await bot.send_audio(chat_id=chat_id, audio=FSInputFile(audio_path), title=(meta.get("title") or "audio")[:64], performer=meta.get("uploader") or "", duration=int(meta.get("duration") or 0), caption=f"🎧 {escape_html(truncate(meta.get('title',''),80))}\n👤 {escape_html(truncate(meta.get('artist') or meta.get('uploader') or '', 80))}\n{random_compliment()}", parse_mode="HTML")
             auto_h = float(await get_setting("auto_delete_hours", "0") or 0)
+            if auto_h > 0:
+                await queue_auto_delete(chat_id, sent_audio.message_id, auto_h)
             try: await status_msg.delete()
             except: pass
             await log_download(user_id, platform, url, meta.get("title",""), int(meta.get("duration") or 0), int(audio_path.stat().st_size), success=1)
@@ -582,7 +590,7 @@ async def handle_link(message: Message, bot: Bot):
             _pending_cache[token] = {"user_id": user_id, "url": url, "platform": platform, "meta": meta}
             await status_msg.edit_text(
                 f"{emoji} <b>{title}</b>\n"
-                f"📺 {platform_name_fa(platform)} | ⏱️ {dur} | 👁️ {fmt_size(meta.get('view_count')) if isinstance(meta.get('view_count'), int) else (meta.get('view_count') or '—')}\n"
+                f"📺 {platform_name_fa(platform)} | ⏱️ {dur} | 👁️ {escape_html(fmt_views(meta.get('view_count')))}\n"
                 f"🎧 کیفیت مورد نظرت رو انتخاب کن:",
                 parse_mode="HTML",
                 reply_markup=quality_kb(token, platform)

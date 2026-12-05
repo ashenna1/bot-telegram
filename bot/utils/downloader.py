@@ -375,13 +375,13 @@ async def download_media(url: str, platform: str, max_height: int | None = None,
 
     # File discovery
     video_cands = sorted(base.glob("*"), key=lambda p: p.stat().st_size if p.exists() else 0, reverse=True)
-    video_files = [p for p in video_cands if p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov", ".m4a") and p.stat().st_size > 1024]
+    video_files = [p for p in video_cands if p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov") and p.stat().st_size > 1024]
     # Also handle case where yt-dlp produced separate video/audio not merged (mp4 may not exist)
     if not video_files:
         # Debug list
         all_files = list(base.glob("*"))
         log.warning("No video file found, dir contents: %s", all_files)
-        raise RuntimeError("❌ فایل ویدیویی یافت نشد. فرمت درخواستی موجود نبود — کیفیت دیگری انتخاب کن.")
+        raise RuntimeError("❌ فایل ویدیویی یافت نشد. فرمت درخواستی موجود نبود — کیفیت دیگری انتخاب کن یا فقط صدا را بزن.")
 
     video_path = video_files[0]
     # If file is webm and we need mp4, ffmpeg merge already done but keep as is; Telegram accepts webm as video? Convert if needed?
