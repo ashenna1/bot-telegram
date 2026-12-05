@@ -271,6 +271,37 @@ async def cb_cover(callback: CallbackQuery, bot: Bot):
     finally:
         _active_cover_users.discard(user_id)
 
+@router.callback_query(F.data.startswith("redl:"))
+async def cb_redownload(callback: CallbackQuery, bot: Bot):
+    token = callback.data.partition(":")[2]
+    record = await get_video_cover(token)
+    if not record or not callback.message or record[0] != callback.message.chat.id:
+        await callback.answer("⚠️ لینک پیدا نشد؛ دوباره آن را بفرست.", show_alert=True)
+        return
+    uid = callback.from_user.id
+    if (await ban_state(uid))[0]:
+        await callback.answer("🚫 دسترسی شما مسدود است.", show_alert=True)
+        return
+    if await get_setting("maintenance_mode", "0") == "1" and uid not in ADMIN_IDS:
+        await callback.answer("🛠 ربات در حال تعمیر است.", show_alert=True)
+        return
+    if await need_captcha(uid):
+        await callback.answer("ابتدا با /start تأیید هویت کن.", show_alert=True)
+        return
+    if await get_setting("force_join_enabled", "0") == "1":
+        joined, _ = await check_user_joined(bot, uid)
+        if not joined:
+            await callback.answer("ابتدا عضو کانال‌های اجباری شو.", show_alert=True)
+            return
+    allowed, wait = await check_rate_limit(uid, int(await get_setting("rate_limit_per_hour", "20") or 20))
+    if not allowed:
+        await callback.answer(f"⏳ {wait // 60 or 1} دقیقه دیگر تلاش کن.", show_alert=True)
+        return
+    await callback.answer("⏳ در حال دانلود دوباره...")
+    status = await bot.send_message(record[0], "⏳ در حال دانلود دوباره...")
+    await do_download(callback.message, bot, record[1], record[2], status_msg=status,
+                      user_id=uid, username=callback.from_user.username)
+
 # ---- Quality selection callback ----
 @router.callback_query(F.data.startswith("q:"))
 async def cb_quality(callback: CallbackQuery, bot: Bot):
@@ -279,13 +310,6 @@ async def cb_quality(callback: CallbackQuery, bot: Bot):
         await callback.answer()
         return
     quality, token = parts[1], parts[2]
-    if quality == "cancel":
-        await delete_pending(token)
-        _pending_cache.pop(token, None)
-        await callback.answer("لغو شد")
-        try: await callback.message.edit_text("❌ دانلود لغو شد.")
-        except: pass
-        return
     pending = await get_pending(token)
     cached = _pending_cache.get(token)
     if not pending and not cached:
@@ -293,9 +317,30 @@ async def cb_quality(callback: CallbackQuery, bot: Bot):
         return
     if pending:
         uid, url, platform, meta_json = pending
-        meta = json.loads(meta_json) if meta_json else {}
+        try:
+            meta = json.loads(meta_json) if meta_json else None
+        except (TypeError, ValueError):
+            meta = None
+        if not isinstance(meta, dict):
+            meta = None
     else:
         url = cached["url"]; platform = cached["platform"]; meta = cached["meta"]; uid = cached["user_id"]
+    if uid != callback.from_user.id:
+        await callback.answer("⛔ این انتخاب متعلق به شما نیست.", show_alert=True)
+        return
+    if (await ban_state(uid))[0]:
+        await callback.answer("🚫 دسترسی شما مسدود است.", show_alert=True)
+        return
+    if quality == "cancel":
+        await delete_pending(token)
+        _pending_cache.pop(token, None)
+        await callback.answer("لغو شد")
+        try: await callback.message.edit_text("❌ دانلود لغو شد.")
+        except Exception: pass
+        return
+    if quality not in ("480", "720", "1080", "audio", "both"):
+        await callback.answer("❌ کیفیت نامعتبر است.", show_alert=True)
+        return
 
     await callback.answer(f"⏳ در حال دانلود {quality}...")
     try: await callback.message.edit_text(f"⏳ در حال دانلود کیفیت <b>{quality}</b>... لطفاً صبر کن ⏬", parse_mode="HTML")
@@ -308,25 +353,17 @@ async def cb_quality(callback: CallbackQuery, bot: Bot):
         max_h = int(await get_setting("max_video_height", "1080") or 1080)
         both_audio = True
 
-    await do_download(callback.message, bot, url, platform, quality_token=token, max_h=max_h, audio_only=audio_only, both_audio=both_audio, meta_probe=meta, status_msg=callback.message, original_msg_id=callback.message.message_id)
+    await do_download(callback.message, bot, url, platform, quality_token=token, max_h=max_h, audio_only=audio_only, both_audio=both_audio, meta_probe=meta, status_msg=callback.message, original_msg_id=callback.message.message_id, user_id=uid, username=callback.from_user.username)
 
-async def do_download(trigger_msg: Message, bot: Bot, url: str, platform: str, quality_token: str | None = None, max_h: int | None = None, audio_only: bool = False, both_audio: bool = False, meta_probe: dict | None = None, status_msg: Message | None = None, original_msg_id: int | None = None):
+async def do_download(trigger_msg: Message, bot: Bot, url: str, platform: str, quality_token: str | None = None, max_h: int | None = None, audio_only: bool = False, both_audio: bool = False, meta_probe: dict | None = None, status_msg: Message | None = None, original_msg_id: int | None = None, user_id: int | None = None, username: str | None = None):
     """Core download logic used by both direct and quality-picked paths."""
-    user_id = trigger_msg.chat.id if hasattr(trigger_msg, 'chat') else trigger_msg.from_user.id
-    if quality_token:
-        pend = await get_pending(quality_token)
-        if pend:
-            user_id = pend[0]
-            row = await get_user(user_id)
-            username = row[1] if row and len(row) > 1 else None
+    sender = getattr(trigger_msg, "from_user", None)
+    if user_id is None:
+        if sender and not getattr(sender, "is_bot", False):
+            user_id = sender.id
+            username = username or getattr(sender, "username", None)
         else:
-            username = None
-    else:
-        try:
-            user_id = trigger_msg.from_user.id if hasattr(trigger_msg, 'from_user') and trigger_msg.from_user else trigger_msg.chat.id
-            username = trigger_msg.from_user.username if hasattr(trigger_msg, 'from_user') and trigger_msg.from_user else None
-        except:
-            username = None
+            user_id = trigger_msg.chat.id
 
     chat_id = trigger_msg.chat.id
 
@@ -452,9 +489,6 @@ async def do_download(trigger_msg: Message, bot: Bot, url: str, platform: str, q
             from bot.utils.logger import log_download_event
             await log_download_event(bot, user_id, username, platform, meta.get("title",""), True, fmt_size(video_path.stat().st_size))
         except: pass
-        if quality_token:
-            await delete_pending(quality_token)
-            _pending_cache.pop(quality_token, None)
 
     except RuntimeError as e:
         err = str(e)
@@ -473,6 +507,11 @@ async def do_download(trigger_msg: Message, bot: Bot, url: str, platform: str, q
         except: pass
         await log_download(user_id, platform, url, "", 0, 0, success=0, error=str(e)[:400])
     finally:
+        if quality_token:
+            try:
+                await delete_pending(quality_token)
+            finally:
+                _pending_cache.pop(quality_token, None)
         if tmp_info and tmp_info.get("tmp_dir"):
             async def _d():
                 await asyncio.sleep(60)

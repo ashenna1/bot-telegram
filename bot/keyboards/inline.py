@@ -19,7 +19,7 @@ def force_join_kb(missing: list) -> InlineKeyboardMarkup:
 def after_video_kb(platform: str, url: str, token: str | None = None) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.row(
-        InlineKeyboardButton(text="🎬 دانلود دوباره", callback_data=f"redl:{platform}"),
+        InlineKeyboardButton(text="🎬 دانلود دوباره", callback_data=f"redl:{token or '-'}"),
         InlineKeyboardButton(text="🔗 لینک اصلی", url=url[:200]),
     )
     if token:
