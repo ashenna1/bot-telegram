@@ -160,6 +160,66 @@ class AuditTests(unittest.IsolatedAsyncioTestCase):
             await user.do_download(trigger, SimpleNamespace(), 'url', 'youtube', quality_token='token', status_msg=status)
         self.assertIsNone(await db.get_pending('token'))
 
+    async def test_existing_database_migrates_without_losing_rows(self):
+        legacy = self.path / 'legacy.db'
+        con = sqlite3.connect(legacy)
+        con.executescript("""
+            CREATE TABLE users (user_id INTEGER PRIMARY KEY, username TEXT, fullname TEXT,
+                lang TEXT DEFAULT 'fa', joined_at INTEGER, last_seen INTEGER,
+                is_banned INTEGER DEFAULT 0, downloads INTEGER DEFAULT 0,
+                is_verified INTEGER DEFAULT 0, verified_at INTEGER, warnings INTEGER DEFAULT 0);
+            CREATE TABLE video_covers (token TEXT PRIMARY KEY, chat_id INTEGER NOT NULL,
+                url TEXT NOT NULL, platform TEXT NOT NULL);
+            INSERT INTO users(user_id, username, is_banned) VALUES(1, 'legacy', 1);
+            INSERT INTO video_covers VALUES('old', 123, 'url', 'youtube');
+        """)
+        con.commit()
+        con.close()
+        with patch.object(db, 'DATABASE_PATH', legacy):
+            await db.init_db()
+            row = await db.get_user(1)
+            self.assertEqual(row[1], 'legacy')
+            self.assertEqual(row[6], 1)
+            self.assertIsNone(row[11])
+            self.assertEqual(await db.get_video_cover('old'), (123, 'url', 'youtube'))
+            self.assertEqual(await db.cleanup_video_covers(), 0)
+            async with db._db() as con:
+                async with con.execute('PRAGMA busy_timeout') as cur:
+                    self.assertEqual((await cur.fetchone())[0], 5000)
+
+    async def test_spotify_oembed_success_and_failure(self):
+        response = AsyncMock()
+        response.raise_for_status = lambda: None
+        response.json.return_value = {'title': 'Title', 'author_name': 'Artist', 'thumbnail_url': 'https://image.test/cover'}
+        class Context:
+            def __init__(self, obj): self.obj = obj
+            async def __aenter__(self): return self.obj
+            async def __aexit__(self, *args): return False
+        session = SimpleNamespace(get=lambda *args, **kwargs: Context(response))
+        with patch.object(downloader.aiohttp, 'ClientSession', return_value=Context(session)):
+            data = await downloader.spotify_meta('https://open.spotify.com/track/abc?si=123')
+        self.assertEqual((data['id'], data['title'], data['artist']), ('abc', 'Title', 'Artist'))
+        response.raise_for_status = lambda: (_ for _ in ()).throw(ValueError('unavailable'))
+        with patch.object(downloader.aiohttp, 'ClientSession', return_value=Context(session)):
+            with self.assertRaisesRegex(RuntimeError, 'در دسترس نیست'):
+                await downloader.spotify_meta('https://open.spotify.com/track/abc')
+
+    async def test_video_discovery_rejects_audio_only_result(self):
+        async def fake_exec(*cmd, **kw):
+            Path(cmd[cmd.index('-o') + 1]).parent.joinpath('only.m4a').write_bytes(b'a' * 2048)
+            return SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(b'', b'')))
+        with patch.object(downloader.asyncio, 'create_subprocess_exec', side_effect=fake_exec), patch.object(downloader, '_base_opts', return_value=[]):
+            with self.assertRaisesRegex(RuntimeError, 'فقط صدا'):
+                await downloader.download_media('url', 'youtube', workdir=self.path, meta_probe={'title': 'x'})
+
+    async def test_pending_removed_if_configuration_fails(self):
+        await db.save_pending('token', 1, 'url', 'youtube', '{}')
+        trigger = SimpleNamespace(chat=SimpleNamespace(id=123), from_user=SimpleNamespace(id=1, username='a'))
+        status = SimpleNamespace(edit_text=AsyncMock())
+        with patch.object(user, 'get_setting', AsyncMock(side_effect=ValueError('bad setting'))), patch.object(user, 'delete_pending', db.delete_pending), patch.object(user, 'log_download', AsyncMock()):
+            await user.do_download(trigger, SimpleNamespace(), 'url', 'youtube', quality_token='token', status_msg=status)
+        self.assertIsNone(await db.get_pending('token'))
+
     async def test_audio_auto_delete(self):
         audio = self.path / 'song.mp3'
         audio.write_bytes(b'abc')
