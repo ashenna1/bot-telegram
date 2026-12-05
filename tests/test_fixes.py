@@ -160,6 +160,34 @@ class AuditTests(unittest.IsolatedAsyncioTestCase):
             await user.do_download(trigger, SimpleNamespace(), 'url', 'youtube', quality_token='token', status_msg=status)
         self.assertIsNone(await db.get_pending('token'))
 
+    async def test_pending_removed_on_audio_success(self):
+        await db.save_pending('token', 1, 'url', 'youtube', '{}')
+        user._pending_cache['token'] = {'user_id': 1}
+        audio = self.path / 'audio.mp3'
+        audio.write_bytes(b'data')
+        result = {'meta': {'title': 'x'}, 'audio_path': audio, 'video_path': None}
+        bot = SimpleNamespace(send_audio=AsyncMock(return_value=SimpleNamespace(message_id=5)))
+        trigger = SimpleNamespace(chat=SimpleNamespace(id=1), from_user=SimpleNamespace(id=1, username='a'))
+        status = SimpleNamespace(delete=AsyncMock(), edit_text=AsyncMock())
+        with patch.object(user, 'download_media', AsyncMock(return_value=result)), patch.object(user, 'delete_pending', db.delete_pending), patch.object(user, 'log_download', AsyncMock()):
+            await user.do_download(trigger, bot, 'url', 'youtube', quality_token='token', status_msg=status, audio_only=True)
+        self.assertIsNone(await db.get_pending('token'))
+        self.assertNotIn('token', user._pending_cache)
+
+    async def test_throttle_prunes_old_users(self):
+        from bot.middlewares.throttle import ThrottleMiddleware
+        from aiogram.types import Message, Chat, User
+        from datetime import datetime
+        with patch('bot.middlewares.throttle.time.monotonic', return_value=100):
+            throttle = ThrottleMiddleware()
+        throttle._last = {1: 100, 2: 380}
+        event = Message(message_id=1, date=datetime.now(), chat=Chat(id=3, type='private'), from_user=User(id=3, is_bot=False, first_name='a'))
+        with patch('bot.middlewares.throttle.time.monotonic', return_value=401):
+            await throttle(AsyncMock(), event, {'event_from_user': event.from_user})
+        self.assertNotIn(1, throttle._last)
+        self.assertIn(2, throttle._last)
+        self.assertIn(3, throttle._last)
+
     async def test_existing_database_migrates_without_losing_rows(self):
         legacy = self.path / 'legacy.db'
         con = sqlite3.connect(legacy)
